@@ -1,0 +1,58 @@
+name: Flashback Vinted watch
+# Avviato da cron-job.org ogni 10 minuti; heartbeat una volta al giorno
+on:
+  workflow_dispatch:
+    inputs:
+      test:
+        description: Invia solo un messaggio Telegram di prova
+        type: boolean
+        default: false
+      heartbeat:
+        description: Esegui il controllo e manda il messaggio "attivo"
+        type: boolean
+        default: false
+permissions:
+  contents: write
+concurrency:
+  group: watch
+  cancel-in-progress: false
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Telegram test
+        if: inputs.test
+        env:
+          TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          curl -sf "https://api.telegram.org/bot$TOKEN/sendMessage" --data-urlencode "chat_id=$CHAT_ID" --data-urlencode "text=🧪 Test da GitHub: le notifiche Flashback su Vinted funzionano!" > /dev/null && echo sent
+      - name: Check Vinted
+        id: check
+        if: ${{ !inputs.test }}
+        env:
+          TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python3 -I check.py | tee result.txt
+      - name: Save seen items
+        if: ${{ !inputs.test }}
+        run: |
+          git config user.name "flashback-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add seen.json
+          git diff --cached --quiet || (git commit -m "Update seen items" && git push)
+      - name: Heartbeat
+        if: ${{ always() && inputs.heartbeat }}
+        env:
+          TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          OUTCOME: ${{ steps.check.outcome }}
+        run: |
+          if [ "$OUTCOME" = "success" ]; then
+            MSG="✅ Controllo Flashback su Vinted attivo. $(tail -1 result.txt 2>/dev/null | cut -d' ' -f3-)"
+          else
+            MSG="⚠️ Il controllo Flashback su Vinted ha dato errore: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          fi
+          curl -sf "https://api.telegram.org/bot$TOKEN/sendMessage" --data-urlencode "chat_id=$CHAT_ID" --data-urlencode "text=$MSG" > /dev/null && echo sent
