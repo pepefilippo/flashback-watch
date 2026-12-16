@@ -1,5 +1,5 @@
 name: Flashback Vinted watch
-# Avviato da cron-job.org ogni 10 minuti; heartbeat una volta al giorno
+# Avviato da uno scheduler esterno ogni 10 minuti; heartbeat una volta al giorno
 on:
   workflow_dispatch:
     inputs:

@@ -103,11 +103,7 @@ def verdict(d):
 
 
 def notify(text):
-    if os.environ.get("TOKEN"):
-        tok, chat = os.environ["TOKEN"], os.environ["CHAT_ID"]
-    else:
-        cfg = dict(l.strip().split("=", 1) for l in open(os.path.expanduser("~/dune3-watch/telegram.conf")) if "=" in l)
-        tok, chat = cfg["TOKEN"], cfg["CHAT_ID"]
+    tok, chat = os.environ["TOKEN"], os.environ["CHAT_ID"]
     data = urllib.parse.urlencode({"chat_id": chat, "text": text}).encode()
     urllib.request.urlopen(f"https://api.telegram.org/bot{tok}/sendMessage", data, timeout=30)
 
