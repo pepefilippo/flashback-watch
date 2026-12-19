@@ -13,6 +13,7 @@ on:
         default: false
 permissions:
   contents: write
+  actions: read
 concurrency:
   group: watch
   cancel-in-progress: false
@@ -29,15 +30,20 @@ jobs:
           CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
           curl -sf "https://api.telegram.org/bot$TOKEN/sendMessage" --data-urlencode "chat_id=$CHAT_ID" --data-urlencode "text=🧪 Test da GitHub: le notifiche Flashback su Vinted funzionano!" > /dev/null && echo sent
+      - name: Install Chrome-like HTTP client
+        if: ${{ !inputs.test }}
+        run: pip install --quiet curl_cffi
       - name: Check Vinted
         id: check
         if: ${{ !inputs.test }}
         env:
           TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: python3 -I check.py | tee result.txt
+        run: |
+          set -o pipefail
+          python3 -I check.py | tee result.txt
       - name: Save seen items
-        if: ${{ !inputs.test }}
+        if: ${{ always() && !inputs.test }}
         run: |
           git config user.name "flashback-bot"
           git config user.email "actions@users.noreply.github.com"
@@ -46,12 +52,16 @@ jobs:
       - name: Heartbeat
         if: ${{ always() && inputs.heartbeat }}
         env:
+          GH_TOKEN: ${{ github.token }}
           TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           OUTCOME: ${{ steps.check.outcome }}
         run: |
+          SINCE=$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+          RUNS=$(gh run list -R "${{ github.repository }}" -L 400 --json createdAt,conclusion -q "[.[] | select(.createdAt > \"$SINCE\")]")
+          TOT=$(echo "$RUNS" | jq length); KO=$(echo "$RUNS" | jq '[.[] | select(.conclusion=="failure")] | length')
           if [ "$OUTCOME" = "success" ]; then
-            MSG="✅ Controllo Flashback su Vinted attivo. $(tail -1 result.txt 2>/dev/null | cut -d' ' -f3-)"
+            MSG="✅ Controllo Flashback su Vinted attivo. $(tail -1 result.txt 2>/dev/null | cut -d' ' -f3-). Ultime 24h: $KO controlli bloccati su $TOT."
           else
             MSG="⚠️ Il controllo Flashback su Vinted ha dato errore: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           fi

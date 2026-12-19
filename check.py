@@ -15,21 +15,18 @@ BRAND = "276382"                                   # brand "flashback" su Vinted
 CAMERA_CATS = {"3060", "3075", "3076", "3077", "3714", "3359"}  # Fotocamere (+ digitali, pellicola, istantanee, altre, bambini)
 DIGITAL_CAT = "3075"
 
-# (query, sono_tutti_candidati)
+# (query, sono_tutti_candidati) - poche ricerche per non farsi bloccare, in ordine di importanza
 QUERIES = [
-    (f"brand_ids[]={BRAND}&catalog_ids[]=3060", True),   # brand flashback dentro Fotocamere
-    ("search_text=flashback&catalog_ids[]=3060", True),  # "flashback" dentro Fotocamere
-    ("search_text=one35", True),
-    ("search_text=one%2035", False),
-    ("search_text=flashback%20one35", True),
-    ("search_text=flashback%20one", False),
-    ("search_text=flashback%20camera", False),
-    ("search_text=flashback%20fotocamera", False),
-    ("search_text=flashback%20digitale", False),
-    ("search_text=flashback%20usa%20e%20getta", False),
-    (f"brand_ids[]={BRAND}", False),                    # brand flashback in qualsiasi categoria (categoria sbagliata)
-    ("search_text=flashback", False),
+    (f"brand_ids[]={BRAND}&catalog_ids[]=3060", True),   # brand flashback dentro Fotocamere (anche con titolo generico)
+    ("search_text=flashback&catalog_ids[]=3060", True),  # "flashback" dentro Fotocamere, qualsiasi brand
+    ("search_text=one35", False),                        # ONE35 ovunque
+    (f"brand_ids[]={BRAND}", False),                    # brand flashback in categoria sbagliata
+    ("search_text=flashback", False),                    # "flashback" in categoria sbagliata e senza brand
 ]
+FB = re.compile(r"fla[sh]{1,3}\s?-?ba?c?k", re.I)   # flashback, flasback, flahback, flash back, flash-back
+FB_HINT = re.compile(r"\bv2\b|app\b|bluetooth|smartphone|telefono|cellulare|telem[oó]vel|m[oó]vil|t[eé]l[eé]phone|"
+                     r"senza schermo|no screen|sin pantalla|sans [eé]cran|sem ecr[aã]|geen scherm|ohne display|"
+                     r"digitale|digital|num[eé]rique|sd\b|usb", re.I)  # segni di Flashback in un annuncio con brand flashback
 ONE35 = re.compile(r"\bone\s?-?35\b", re.I)
 CAMERA = re.compile(r"camera|c[aâá]mara|fotocamer|fotografic|appareil|photo(?!card)|foto(?!card)|kamera|digicam|"
                     r"usa e getta|disposable|jetable|rullino|analog|digital", re.I)
@@ -39,9 +36,30 @@ NOT_CAMERA = re.compile(r"atari|sega|mega ?drive|tc electronic|delay|looper|peda
                         r"hoodie|felpa|t-?shirt|gonna|digidispo|lucy|zombie|ikon|star wars|hasbro|figur|registratore|hockey", re.I)
 
 
+class Blocked(Exception):
+    def __init__(self, code):
+        super().__init__(f"HTTP {code}")
+        self.code = code
+
+
+try:   # connessione con impronta TLS/HTTP2 di un vero Chrome: molto meno bloccata dall'anti-bot di Vinted
+    from curl_cffi import requests as cffi
+    SESSION = cffi.Session(impersonate="chrome")
+except ImportError:
+    SESSION = None
+
+
 def get(url):
+    if SESSION:
+        r = SESSION.get(url, headers={"Accept-Language": "it-IT,it;q=0.9"}, timeout=30)
+        if r.status_code != 200:
+            raise Blocked(r.status_code)
+        return r.text
     req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Language": "it-IT,it;q=0.9"})
-    return urllib.request.urlopen(req, timeout=30).read().decode("utf-8", "replace")
+    try:
+        return urllib.request.urlopen(req, timeout=30).read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        raise Blocked(e.code)
 
 
 def grid(page):
@@ -87,17 +105,19 @@ def verdict(d):
     if in_cams:
         if ONE35.search(title + " " + desc):
             return True, "ONE35 + categoria fotocamere"
-        if "flashback" in t:
+        if FB.search(t):
             return True, "flashback nel titolo + categoria fotocamere"
-        if "flashback" in ds and (d["brand"] == BRAND or d["brand"] in NO_BRAND or d["cat"] == DIGITAL_CAT):
+        if FB.search(ds) and (d["brand"] == BRAND or d["brand"] in NO_BRAND or d["cat"] == DIGITAL_CAT):
             return True, "flashback nella descrizione + brand/categoria digitali"
         if d["brand"] == BRAND and d["cat"] == DIGITAL_CAT:
             return True, "brand flashback in Fotocamere digitali"
+        if d["brand"] == BRAND and FB_HINT.search(title + " " + desc):
+            return True, "brand flashback + caratteristiche Flashback (v2/app/senza schermo/digitale)"
         return False, "in fotocamere ma nessun segnale Flashback"
     # categoria sbagliata: serve un titolo inequivocabile
-    if "flashback" in t and (ONE35.search(title) or re.search(r"camera|fotocamer|c[aâá]mara|kamera|appareil", t)):
+    if FB.search(t) and (ONE35.search(title) or re.search(r"camera|fotocamer|c[aâá]mara|kamera|appareil", t)):
         return True, "titolo Flashback fotocamera (categoria non fotocamere)"
-    if ONE35.search(title) and "flashback" in (t + " " + ds):
+    if ONE35.search(title) and FB.search(t + " " + ds):
         return True, "ONE35 + flashback (categoria non fotocamere)"
     return False, "fuori categoria fotocamere"
 
@@ -115,6 +135,9 @@ def main():
     for q, all_cand in QUERIES:
         try:
             got = grid(get(f"{BASE}/catalog?{q}&order=newest_first"))
+        except Blocked as e:
+            print(f"BLOCCATO ricerca {q}: {e} - mi fermo per non peggiorare")
+            break
         except Exception as e:
             print(f"errore ricerca {q}: {e}")
             continue
@@ -125,17 +148,18 @@ def main():
                 continue
             if all_cand or ONE35.search(alt) or CAMERA.search(alt):
                 candidates[iid] = alt
-        time.sleep(1)
-    if pages_ok < len(QUERIES) // 2:
-        raise SystemExit(f"solo {pages_ok}/{len(QUERIES)} ricerche lette (Vinted ci blocca?)")
+        time.sleep(2)
+    print(f"ricerche lette: {pages_ok}/{len(QUERIES)}")
+    if pages_ok == 0:
+        raise SystemExit("nessuna ricerca letta: Vinted ci blocca")
 
     new_hits = 0
     for iid in sorted(set(candidates) - set(seen), key=int):
         try:
             d = details(iid)
-        except urllib.error.HTTPError as e:
+        except Blocked as e:
             print(f"errore annuncio {iid}: {e} - riprovo al prossimo giro")
-            if e.code == 429:
+            if e.code in (403, 429):
                 break                          # Vinted rallenta: smetto e riprendo al giro dopo
             continue
         except Exception as e:
