@@ -30,9 +30,6 @@ jobs:
           CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
           curl -sf "https://api.telegram.org/bot$TOKEN/sendMessage" --data-urlencode "chat_id=$CHAT_ID" --data-urlencode "text=🧪 Test da GitHub: le notifiche Flashback su Vinted funzionano!" > /dev/null && echo sent
-      - name: Install Chrome-like HTTP client
-        if: ${{ !inputs.test }}
-        run: pip install --quiet curl_cffi
       - name: Check Vinted
         id: check
         if: ${{ !inputs.test }}

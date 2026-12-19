@@ -42,19 +42,7 @@ class Blocked(Exception):
         self.code = code
 
 
-try:   # connessione con impronta TLS/HTTP2 di un vero Chrome: molto meno bloccata dall'anti-bot di Vinted
-    from curl_cffi import requests as cffi
-    SESSION = cffi.Session(impersonate="chrome")
-except ImportError:
-    SESSION = None
-
-
 def get(url):
-    if SESSION:
-        r = SESSION.get(url, headers={"Accept-Language": "it-IT,it;q=0.9"}, timeout=30)
-        if r.status_code != 200:
-            raise Blocked(r.status_code)
-        return r.text
     req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Language": "it-IT,it;q=0.9"})
     try:
         return urllib.request.urlopen(req, timeout=30).read().decode("utf-8", "replace")
