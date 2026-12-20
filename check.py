@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Avvisa su Telegram quando su Vinted compaiono nuove fotocamere Flashback (ONE35 ecc.).
 
-Fase 1 - raccolta: diverse ricerche Vinted (brand, categorie fotocamere, testo) ordinate per più recenti.
+Fase 1 - raccolta: 2 ricerche Vinted dentro Fotocamere (brand flashback, testo "flashback"), le più recenti.
+Se Vinted risponde 403/429 lo script si ferma e non lo contatta più per 3 ore.
 Fase 2 - verifica: per ogni candidato mai visto apre la pagina dell'annuncio e controlla
 titolo, descrizione, brand, categoria e se è ancora in vendita.
 """
@@ -10,18 +11,18 @@ import re, os, json, html, time, datetime, urllib.request, urllib.parse, urllib.
 BASE = "https://www.vinted.it"
 DIR = os.path.dirname(os.path.abspath(__file__))
 SEEN = os.path.join(DIR, "seen.json")
+STATE = os.path.join(DIR, "state.json")          # pausa dopo un blocco + storico blocchi
+PAUSE_HOURS = 3                                   # dopo un 403/429 Vinted non viene più contattato per 3 ore
+MAX_DETAILS = 8                                   # al massimo 8 annunci aperti per giro, gli altri al giro dopo
 UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
 BRAND = "276382"                                   # brand "flashback" su Vinted
 CAMERA_CATS = {"3060", "3075", "3076", "3077", "3714", "3359"}  # Fotocamere (+ digitali, pellicola, istantanee, altre, bambini)
 DIGITAL_CAT = "3075"
 
-# (query, sono_tutti_candidati) - poche ricerche per non farsi bloccare, in ordine di importanza
+# Solo 2 ricerche per giro, entrambe dentro Fotocamere: meno richieste = meno probabilità di blocco
 QUERIES = [
     (f"brand_ids[]={BRAND}&catalog_ids[]=3060", True),   # brand flashback dentro Fotocamere (anche con titolo generico)
     ("search_text=flashback&catalog_ids[]=3060", True),  # "flashback" dentro Fotocamere, qualsiasi brand
-    ("search_text=one35", False),                        # ONE35 ovunque
-    (f"brand_ids[]={BRAND}", False),                    # brand flashback in categoria sbagliata
-    ("search_text=flashback", False),                    # "flashback" in categoria sbagliata e senza brand
 ]
 FB = re.compile(r"fla[sh]{1,3}\s?-?ba?c?k", re.I)   # flashback, flasback, flahback, flash back, flash-back
 FB_HINT = re.compile(r"\bv2\b|app\b|bluetooth|smartphone|telefono|cellulare|telem[oó]vel|m[oó]vil|t[eé]l[eé]phone|"
@@ -116,15 +117,38 @@ def notify(text):
     urllib.request.urlopen(f"https://api.telegram.org/bot{tok}/sendMessage", data, timeout=30)
 
 
+def load_state():
+    st = json.load(open(STATE)) if os.path.exists(STATE) else {}
+    st.setdefault("pause_until", "")
+    st.setdefault("blocks", [])
+    return st
+
+
+def save_state(st, blocked_now=False):
+    now = datetime.datetime.now(datetime.timezone.utc)
+    if blocked_now:
+        st["pause_until"] = (now + datetime.timedelta(hours=PAUSE_HOURS)).isoformat(timespec="seconds")
+        st["blocks"].append(now.isoformat(timespec="seconds"))
+    cutoff = (now - datetime.timedelta(days=2)).isoformat()
+    st["blocks"] = [b for b in st["blocks"] if b > cutoff]
+    json.dump(st, open(STATE, "w"), indent=1)
+
+
 def main():
+    st = load_state()
+    now = datetime.datetime.now(datetime.timezone.utc)
+    if st["pause_until"] and now.isoformat(timespec="seconds") < st["pause_until"]:
+        print(f"in pausa fino a {st['pause_until']} dopo un blocco di Vinted: nessuna richiesta")
+        return
     first_run = not os.path.exists(SEEN) or bool(os.environ.get("SEED"))
     seen = json.load(open(SEEN)) if os.path.exists(SEEN) else {}
-    candidates, pages_ok = {}, 0
+    candidates, pages_ok, blocked = {}, 0, False
     for q, all_cand in QUERIES:
         try:
             got = grid(get(f"{BASE}/catalog?{q}&order=newest_first"))
         except Blocked as e:
-            print(f"BLOCCATO ricerca {q}: {e} - mi fermo per non peggiorare")
+            print(f"BLOCCATO ricerca {q}: {e} - pausa di {PAUSE_HOURS} ore")
+            blocked = True
             break
         except Exception as e:
             print(f"errore ricerca {q}: {e}")
@@ -136,19 +160,25 @@ def main():
                 continue
             if all_cand or ONE35.search(alt) or CAMERA.search(alt):
                 candidates[iid] = alt
-        time.sleep(2)
+        time.sleep(5)
     print(f"ricerche lette: {pages_ok}/{len(QUERIES)}")
-    if pages_ok == 0:
-        raise SystemExit("nessuna ricerca letta: Vinted ci blocca")
+    if blocked or pages_ok == 0:
+        save_state(st, blocked_now=blocked)
+        print("nessuna novità controllata in questo giro" if not blocked else "Vinted ci blocca: riprovo dopo la pausa")
+        return
 
     new_hits = 0
-    for iid in sorted(set(candidates) - set(seen), key=int):
+    for n, iid in enumerate(sorted(set(candidates) - set(seen), key=int, reverse=True)):
+        if n >= MAX_DETAILS:
+            print("altri annunci da verificare al prossimo giro")
+            break
         try:
             d = details(iid)
         except Blocked as e:
             print(f"errore annuncio {iid}: {e} - riprovo al prossimo giro")
             if e.code in (403, 429):
-                break                          # Vinted rallenta: smetto e riprendo al giro dopo
+                blocked = True                 # Vinted rallenta: smetto e mi metto in pausa
+                break
             continue
         except Exception as e:
             print(f"errore annuncio {iid}: {e} - riprovo al prossimo giro")
@@ -160,7 +190,8 @@ def main():
             new_hits += 1
             price = f"{float(d['price']):.2f} €" if d["price"] else candidates[iid].rsplit(", ", 2)[-2]
             notify(f"📷 Nuova Flashback su Vinted!\n{d['title']}\n{price}\n{d['url']}")
-        time.sleep(4)
+        time.sleep(6)
+    save_state(st, blocked_now=blocked)
     json.dump(seen, open(SEEN, "w"), indent=0, sort_keys=True)
     total = sum(v == "ok" for v in seen.values())
     msg = "prima esecuzione, nessuna notifica" if first_run else f"{new_hits} nuove notificate"

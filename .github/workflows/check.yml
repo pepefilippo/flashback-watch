@@ -1,5 +1,5 @@
 name: Flashback Vinted watch
-# Avviato da uno scheduler esterno ogni 10 minuti; heartbeat una volta al giorno
+# Avviato da uno scheduler esterno una volta all'ora; heartbeat una volta al giorno
 on:
   workflow_dispatch:
     inputs:
@@ -44,7 +44,7 @@ jobs:
         run: |
           git config user.name "flashback-bot"
           git config user.email "actions@users.noreply.github.com"
-          git add seen.json
+          git add seen.json state.json
           git diff --cached --quiet || (git commit -m "Update seen items" && git push)
       - name: Heartbeat
         if: ${{ always() && inputs.heartbeat }}
@@ -54,11 +54,10 @@ jobs:
           CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           OUTCOME: ${{ steps.check.outcome }}
         run: |
-          SINCE=$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)
-          RUNS=$(gh run list -R "${{ github.repository }}" -L 400 --json createdAt,conclusion -q "[.[] | select(.createdAt > \"$SINCE\")]")
-          TOT=$(echo "$RUNS" | jq length); KO=$(echo "$RUNS" | jq '[.[] | select(.conclusion=="failure")] | length')
+          SINCE=$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%S)
+          KO=$(jq --arg s "$SINCE" '[.blocks[] | select(. > $s)] | length' state.json 2>/dev/null || echo 0)
           if [ "$OUTCOME" = "success" ]; then
-            MSG="✅ Controllo Flashback su Vinted attivo. $(tail -1 result.txt 2>/dev/null | cut -d' ' -f3-). Ultime 24h: $KO controlli bloccati su $TOT."
+            MSG="✅ Controllo Flashback su Vinted attivo. $(tail -1 result.txt 2>/dev/null | cut -d' ' -f3-). Blocchi di Vinted nelle ultime 24h: $KO."
           else
             MSG="⚠️ Il controllo Flashback su Vinted ha dato errore: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           fi
