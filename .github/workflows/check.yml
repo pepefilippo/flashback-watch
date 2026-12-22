@@ -30,6 +30,13 @@ jobs:
           CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
           curl -sf "https://api.telegram.org/bot$TOKEN/sendMessage" --data-urlencode "chat_id=$CHAT_ID" --data-urlencode "text=🧪 Test da GitHub: le notifiche Flashback su Vinted funzionano!" > /dev/null && echo sent
+      - uses: actions/setup-python@v5
+        if: ${{ !inputs.test }}
+        with:
+          python-version: "3.12"
+      - name: Install vinted_scraper
+        if: ${{ !inputs.test }}
+        run: pip install -q "vinted_scraper==5.2.0"
       - name: Check Vinted
         id: check
         if: ${{ !inputs.test }}
@@ -38,7 +45,7 @@ jobs:
           CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
           set -o pipefail
-          python3 -I check.py | tee result.txt
+          python -I check.py | tee result.txt
       - name: Save seen items
         if: ${{ always() && !inputs.test }}
         run: |
