@@ -73,7 +73,7 @@ def from_api(it):
         "cat": str(it.get("catalog_id") or "3060"),   # la ricerca è già filtrata su Fotocamere
         "closed": bool(it.get("is_closed")),
         "price": str(amount or ""),
-        "url": it.get("url") or f"{BASE}/items/{it.get('id')}",
+        "url": urllib.parse.urljoin(BASE, it.get("url") or f"/items/{it.get('id')}"),
     }
 
 
@@ -100,7 +100,7 @@ def details(iid):
         "cat": f(r'"catalog_id":"(\d+)"'),
         "closed": f(r'"is_closed":(true|false)') == "true",
         "price": f(r'"price":\{"amount":"([\d.]+)"'),
-        "url": f(r'<link rel="canonical" href="([^"]+)"') or f"{BASE}/items/{iid}",
+        "url": urllib.parse.urljoin(BASE, f(r'<link rel="canonical" href="([^"]+)"') or f"/items/{iid}"),
     }
 
 

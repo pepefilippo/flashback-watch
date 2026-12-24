@@ -64,7 +64,12 @@ jobs:
           SINCE=$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%S)
           KO=$(jq --arg s "$SINCE" '[.blocks[] | select(. > $s)] | length' state.json 2>/dev/null || echo 0)
           if [ "$OUTCOME" = "success" ]; then
-            MSG="✅ Controllo Flashback su Vinted attivo. $(tail -1 result.txt 2>/dev/null | cut -d' ' -f3-). Blocchi di Vinted nelle ultime 24h: $KO."
+            LAST=$(tail -1 result.txt 2>/dev/null)
+            case "$LAST" in
+              "in pausa fino a "*) UNTIL=$(echo "$LAST" | cut -d' ' -f5); STATO="in pausa dopo un blocco, riprende alle $(TZ=Europe/Rome date -d "$UNTIL" +%H:%M)" ;;
+              *) STATO=$(echo "$LAST" | cut -d' ' -f3-) ;;
+            esac
+            MSG="✅ Controllo Flashback su Vinted attivo: $STATO. Blocchi di Vinted nelle ultime 24h: $KO."
           else
             MSG="⚠️ Il controllo Flashback su Vinted ha dato errore: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           fi
